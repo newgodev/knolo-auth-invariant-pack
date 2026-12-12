@@ -1,0 +1,9 @@
+{
+  "pack": "proof/auth-invariants.v5",
+  "license": "Apache-2.0",
+  "sha256": "df2fdb04e979ac391f35214020538cfeec515525f3b2b3aad2c721fc526b5413",
+  "stateRoot": "sha256-5cfef65ef8a3a59522bf41842515951d5952e97fa9241ac6282654ffe71d402c",
+  "bytes": 25243,
+  "chunks": 12,
+  "queries": 12
+}

@@ -1,0 +1,24 @@
+{
+  "name": "knolo-auth-invariant-pack",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "description": "Deterministic Web & API authentication, session revocation, and access-control security invariant Knowledge Pack with verified Knolo V5 receipts.",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "node replay.mjs --build",
+    "demo": "node evaluator.mjs cases.json",
+    "test": "node --test test.mjs",
+    "verify": "node replay.mjs"
+  },
+  "dependencies": {
+    "@knolo/box": "0.1.2",
+    "@knolo/cli": "6.2.11",
+    "@knolo/core": "6.2.5",
+    "@knolo/mcp": "0.2.4",
+    "@knolo/tools": "0.2.3"
+  }
+}

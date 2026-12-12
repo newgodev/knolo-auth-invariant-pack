@@ -1,0 +1,112 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "df2fdb04e979ac391f35214020538cfeec515525f3b2b3aad2c721fc526b5413",
+    "stateRoot": "sha256-5cfef65ef8a3a59522bf41842515951d5952e97fa9241ac6282654ffe71d402c"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_269c52eeed0e4ff5a317ff20",
+    "createdAt": "2026-12-12T13:31:15.196Z",
+    "imageId": "auth-invariants",
+    "byteSha256": "df2fdb04e979ac391f35214020538cfeec515525f3b2b3aad2c721fc526b5413",
+    "stateRoot": "sha256-5cfef65ef8a3a59522bf41842515951d5952e97fa9241ac6282654ffe71d402c",
+    "query": "malformed clock calendar rollover gregorian",
+    "match": "all",
+    "hitCount": 1,
+    "durationMs": 20,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-5cfef65ef8a3a59522bf41842515951d5952e97fa9241ac6282654ffe71d402c",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "malformed",
+              "phrase": false
+            },
+            {
+              "text": "clock",
+              "phrase": false
+            },
+            {
+              "text": "calendar",
+              "phrase": false
+            },
+            {
+              "text": "rollover",
+              "phrase": false
+            },
+            {
+              "text": "gregorian",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-b453c32313b58b93cd8c41c63ac1eef3a308180ebcc82cc347027f24e9215f71",
+      "hits": [
+        {
+          "objectId": "sha256-aa07b1b88c0ef2e0659e928374b8da1a428afc7202e62bd21cdeb34e7b6c97c2",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-d03ed395aed5492b4d8fb32e0f986d65bf842e52b86521854383ad0bd261f200"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-5cfef65ef8a3a59522bf41842515951d5952e97fa9241ac6282654ffe71d402c",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-b453c32313b58b93cd8c41c63ac1eef3a308180ebcc82cc347027f24e9215f71",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-aa07b1b88c0ef2e0659e928374b8da1a428afc7202e62bd21cdeb34e7b6c97c2",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-1519d2a9000f632b857fd770f93fc2e1f8ed0ff30f9a2d6230630986d70e9f4a"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-aa07b1b88c0ef2e0659e928374b8da1a428afc7202e62bd21cdeb34e7b6c97c2",
+        "start": 0,
+        "end": 1465
+      }
+    ]
+  }
+}

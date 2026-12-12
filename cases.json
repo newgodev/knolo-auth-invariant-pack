@@ -1,0 +1,600 @@
+{
+  "version": "knolo-auth-invariant-cases-v1",
+  "description": "Twelve synthetic API authentication and access-control scenarios, one for each fail-closed invariant verdict in precedence order 1..12.",
+  "cases": [
+    {
+      "id": "case-01-leap-rollover",
+      "title": "Non-leap Gregorian date 2026-02-29 rejected fail-closed before temporal math",
+      "expectedVerdict": "MALFORMED_CLOCK",
+      "scenario": {
+        "evaluationTime": "2026-02-29T12:00:00Z",
+        "policy": {
+          "expectedIssuer": "https://idp.example.test",
+          "expectedAudience": "admin-api",
+          "allowedAlgs": ["EdDSA", "ES256"],
+          "allowedOrigins": ["https://portal.example.test"],
+          "maxSkewSec": 30,
+          "maxLifetimeSec": 3600,
+          "mfaMaxAgeSec": 300,
+          "requiredMfaLevel": "aal2",
+          "stepUpActions": ["rotate", "delete"],
+          "requireReplayProtection": true,
+          "requireSenderConstrained": true,
+          "rbacRules": [
+            { "id": "allow-admin-keys", "effect": "allow", "role": "admin", "resourceType": "keys", "action": "rotate" }
+          ]
+        },
+        "keyset": [
+          { "kid": "k-2026-a", "alg": "EdDSA", "notBefore": "2026-01-01T00:00:00Z", "expiresAt": "2026-12-31T23:59:59Z" }
+        ],
+        "token": {
+          "kid": "k-2026-a",
+          "alg": "EdDSA",
+          "issuer": "https://idp.example.test",
+          "audience": ["admin-api"],
+          "tenantId": "tenant-core",
+          "roles": ["admin"],
+          "scopes": ["keys:rotate"],
+          "issuedAt": "2026-02-28T11:50:00Z",
+          "notBefore": "2026-02-28T11:50:00Z",
+          "expiresAt": "2026-02-28T12:50:00Z",
+          "generation": 3,
+          "jti": "jti-case-01",
+          "cnfThumbprint": "dpop-thumb-01"
+        },
+        "session": { "id": "sess-01", "mfaLevel": "aal3", "mfaVerifiedAt": "2026-02-28T11:58:00Z" },
+        "user": { "id": "usr-01", "minGeneration": 3 },
+        "request": { "method": "POST", "authTransport": "bearer", "action": "rotate", "clientThumbprint": "dpop-thumb-01" },
+        "resource": { "type": "keys", "tenantId": "tenant-core", "requiresStepUpMfa": true, "singleUse": true },
+        "replayStore": { "seenJtis": [] }
+      }
+    },
+    {
+      "id": "case-02-key-revoked",
+      "title": "Signing key hits inclusive revocation instant key.revokedAt === evaluationTime",
+      "expectedVerdict": "REVOKED_KEY",
+      "scenario": {
+        "evaluationTime": "2026-06-15T12:00:00Z",
+        "policy": {
+          "expectedIssuer": "https://idp.example.test",
+          "expectedAudience": "admin-api",
+          "allowedAlgs": ["EdDSA", "ES256"],
+          "allowedOrigins": ["https://portal.example.test"],
+          "maxSkewSec": 30,
+          "maxLifetimeSec": 3600,
+          "mfaMaxAgeSec": 300,
+          "requiredMfaLevel": "aal2",
+          "stepUpActions": ["rotate"],
+          "requireReplayProtection": true,
+          "requireSenderConstrained": true,
+          "rbacRules": [
+            { "id": "allow-admin-keys", "effect": "allow", "role": "admin", "resourceType": "keys", "action": "rotate" }
+          ]
+        },
+        "keyset": [
+          {
+            "kid": "k-2026-rot",
+            "alg": "EdDSA",
+            "notBefore": "2026-01-01T00:00:00Z",
+            "expiresAt": "2026-12-31T23:59:59Z",
+            "revokedAt": "2026-06-15T12:00:00Z"
+          }
+        ],
+        "token": {
+          "kid": "k-2026-rot",
+          "alg": "EdDSA",
+          "issuer": "https://idp.example.test",
+          "audience": ["admin-api"],
+          "tenantId": "tenant-core",
+          "roles": ["admin"],
+          "scopes": ["keys:rotate"],
+          "issuedAt": "2026-06-15T11:50:00Z",
+          "notBefore": "2026-06-15T11:50:00Z",
+          "expiresAt": "2026-06-15T12:50:00Z",
+          "generation": 3,
+          "jti": "jti-case-02",
+          "cnfThumbprint": "dpop-thumb-02"
+        },
+        "session": { "id": "sess-02", "mfaLevel": "aal3", "mfaVerifiedAt": "2026-06-15T11:58:00Z" },
+        "user": { "id": "usr-02", "minGeneration": 3 },
+        "request": { "method": "POST", "authTransport": "bearer", "action": "rotate", "clientThumbprint": "dpop-thumb-02" },
+        "resource": { "type": "keys", "tenantId": "tenant-core", "requiresStepUpMfa": true, "singleUse": true },
+        "replayStore": { "seenJtis": [] }
+      }
+    },
+    {
+      "id": "case-03-logout-cutoff",
+      "title": "Stateless token issued at inclusive user.revokedBefore logout-all cutoff",
+      "expectedVerdict": "REVOKED_SESSION",
+      "scenario": {
+        "evaluationTime": "2026-06-15T12:00:00Z",
+        "policy": {
+          "expectedIssuer": "https://idp.example.test",
+          "expectedAudience": "admin-api",
+          "allowedAlgs": ["EdDSA", "ES256"],
+          "allowedOrigins": ["https://portal.example.test"],
+          "maxSkewSec": 30,
+          "maxLifetimeSec": 3600,
+          "mfaMaxAgeSec": 300,
+          "requiredMfaLevel": "aal2",
+          "stepUpActions": ["rotate"],
+          "requireReplayProtection": true,
+          "requireSenderConstrained": true,
+          "rbacRules": [
+            { "id": "allow-admin-keys", "effect": "allow", "role": "admin", "resourceType": "keys", "action": "rotate" }
+          ]
+        },
+        "keyset": [
+          { "kid": "k-2026-a", "alg": "EdDSA", "notBefore": "2026-01-01T00:00:00Z", "expiresAt": "2026-12-31T23:59:59Z" }
+        ],
+        "token": {
+          "kid": "k-2026-a",
+          "alg": "EdDSA",
+          "issuer": "https://idp.example.test",
+          "audience": ["admin-api"],
+          "tenantId": "tenant-core",
+          "roles": ["admin"],
+          "scopes": ["keys:rotate"],
+          "issuedAt": "2026-06-15T11:55:00Z",
+          "notBefore": "2026-06-15T11:55:00Z",
+          "expiresAt": "2026-06-15T12:55:00Z",
+          "generation": 3,
+          "jti": "jti-case-03",
+          "cnfThumbprint": "dpop-thumb-03"
+        },
+        "session": { "id": "sess-03", "mfaLevel": "aal3", "mfaVerifiedAt": "2026-06-15T11:58:00Z" },
+        "user": { "id": "usr-03", "minGeneration": 3, "revokedBefore": "2026-06-15T11:55:00Z" },
+        "request": { "method": "POST", "authTransport": "bearer", "action": "rotate", "clientThumbprint": "dpop-thumb-03" },
+        "resource": { "type": "keys", "tenantId": "tenant-core", "requiresStepUpMfa": true, "singleUse": true },
+        "replayStore": { "seenJtis": [] }
+      }
+    },
+    {
+      "id": "case-04-skew-edge",
+      "title": "Token reaches half-open expiry boundary evaluationTime === expiresAt + maxSkewSec",
+      "expectedVerdict": "EXPIRED_OR_FUTURE_TOKEN",
+      "scenario": {
+        "evaluationTime": "2026-06-15T12:00:30Z",
+        "policy": {
+          "expectedIssuer": "https://idp.example.test",
+          "expectedAudience": "admin-api",
+          "allowedAlgs": ["EdDSA", "ES256"],
+          "allowedOrigins": ["https://portal.example.test"],
+          "maxSkewSec": 30,
+          "maxLifetimeSec": 3600,
+          "mfaMaxAgeSec": 300,
+          "requiredMfaLevel": "aal2",
+          "stepUpActions": ["rotate"],
+          "requireReplayProtection": true,
+          "requireSenderConstrained": true,
+          "rbacRules": [
+            { "id": "allow-admin-keys", "effect": "allow", "role": "admin", "resourceType": "keys", "action": "rotate" }
+          ]
+        },
+        "keyset": [
+          { "kid": "k-2026-a", "alg": "EdDSA", "notBefore": "2026-01-01T00:00:00Z", "expiresAt": "2026-12-31T23:59:59Z" }
+        ],
+        "token": {
+          "kid": "k-2026-a",
+          "alg": "EdDSA",
+          "issuer": "https://idp.example.test",
+          "audience": ["admin-api"],
+          "tenantId": "tenant-core",
+          "roles": ["admin"],
+          "scopes": ["keys:rotate"],
+          "issuedAt": "2026-06-15T11:00:00Z",
+          "notBefore": "2026-06-15T11:00:00Z",
+          "expiresAt": "2026-06-15T12:00:00Z",
+          "generation": 3,
+          "jti": "jti-case-04",
+          "cnfThumbprint": "dpop-thumb-04"
+        },
+        "session": { "id": "sess-04", "mfaLevel": "aal3", "mfaVerifiedAt": "2026-06-15T11:58:00Z" },
+        "user": { "id": "usr-04", "minGeneration": 3 },
+        "request": { "method": "POST", "authTransport": "bearer", "action": "rotate", "clientThumbprint": "dpop-thumb-04" },
+        "resource": { "type": "keys", "tenantId": "tenant-core", "requiresStepUpMfa": true, "singleUse": true },
+        "replayStore": { "seenJtis": [] }
+      }
+    },
+    {
+      "id": "case-05-alg-aud-trap",
+      "title": "Prefix-colliding audience admin-api-staging rejected against exact admin-api",
+      "expectedVerdict": "ALG_OR_AUD_MISMATCH",
+      "scenario": {
+        "evaluationTime": "2026-06-15T12:00:00Z",
+        "policy": {
+          "expectedIssuer": "https://idp.example.test",
+          "expectedAudience": "admin-api",
+          "allowedAlgs": ["EdDSA", "ES256"],
+          "allowedOrigins": ["https://portal.example.test"],
+          "maxSkewSec": 30,
+          "maxLifetimeSec": 3600,
+          "mfaMaxAgeSec": 300,
+          "requiredMfaLevel": "aal2",
+          "stepUpActions": ["rotate"],
+          "requireReplayProtection": true,
+          "requireSenderConstrained": true,
+          "rbacRules": [
+            { "id": "allow-admin-keys", "effect": "allow", "role": "admin", "resourceType": "keys", "action": "rotate" }
+          ]
+        },
+        "keyset": [
+          { "kid": "k-2026-a", "alg": "EdDSA", "notBefore": "2026-01-01T00:00:00Z", "expiresAt": "2026-12-31T23:59:59Z" }
+        ],
+        "token": {
+          "kid": "k-2026-a",
+          "alg": "EdDSA",
+          "issuer": "https://idp.example.test",
+          "audience": ["admin-api-staging"],
+          "tenantId": "tenant-core",
+          "roles": ["admin"],
+          "scopes": ["keys:rotate"],
+          "issuedAt": "2026-06-15T11:50:00Z",
+          "notBefore": "2026-06-15T11:50:00Z",
+          "expiresAt": "2026-06-15T12:50:00Z",
+          "generation": 3,
+          "jti": "jti-case-05",
+          "cnfThumbprint": "dpop-thumb-05"
+        },
+        "session": { "id": "sess-05", "mfaLevel": "aal3", "mfaVerifiedAt": "2026-06-15T11:58:00Z" },
+        "user": { "id": "usr-05", "minGeneration": 3 },
+        "request": { "method": "POST", "authTransport": "bearer", "action": "rotate", "clientThumbprint": "dpop-thumb-05" },
+        "resource": { "type": "keys", "tenantId": "tenant-core", "requiresStepUpMfa": true, "singleUse": true },
+        "replayStore": { "seenJtis": [] }
+      }
+    },
+    {
+      "id": "case-06-csrf-override",
+      "title": "Cookie GET escalated via X-HTTP-Method-Override: DELETE with prefix-spoofed Origin",
+      "expectedVerdict": "CSRF_ORIGIN_MISMATCH",
+      "scenario": {
+        "evaluationTime": "2026-06-15T12:00:00Z",
+        "policy": {
+          "expectedIssuer": "https://idp.example.test",
+          "expectedAudience": "admin-api",
+          "allowedAlgs": ["EdDSA", "ES256"],
+          "allowedOrigins": ["https://portal.example.test"],
+          "maxSkewSec": 30,
+          "maxLifetimeSec": 3600,
+          "mfaMaxAgeSec": 300,
+          "requiredMfaLevel": "aal2",
+          "stepUpActions": ["delete"],
+          "requireReplayProtection": true,
+          "requireSenderConstrained": true,
+          "rbacRules": [
+            { "id": "allow-admin-delete", "effect": "allow", "role": "admin", "resourceType": "records", "action": "delete" }
+          ]
+        },
+        "keyset": [
+          { "kid": "k-2026-a", "alg": "EdDSA", "notBefore": "2026-01-01T00:00:00Z", "expiresAt": "2026-12-31T23:59:59Z" }
+        ],
+        "token": {
+          "kid": "k-2026-a",
+          "alg": "EdDSA",
+          "issuer": "https://idp.example.test",
+          "audience": ["admin-api"],
+          "tenantId": "tenant-core",
+          "roles": ["admin"],
+          "scopes": ["records:delete"],
+          "issuedAt": "2026-06-15T11:50:00Z",
+          "notBefore": "2026-06-15T11:50:00Z",
+          "expiresAt": "2026-06-15T12:50:00Z",
+          "generation": 3,
+          "jti": "jti-case-06",
+          "cnfThumbprint": "dpop-thumb-06"
+        },
+        "session": { "id": "sess-06", "mfaLevel": "aal3", "mfaVerifiedAt": "2026-06-15T11:58:00Z" },
+        "user": { "id": "usr-06", "minGeneration": 3 },
+        "request": {
+          "method": "GET",
+          "methodOverride": "DELETE",
+          "authTransport": "cookie",
+          "origin": "https://portal.example.test.evil.test",
+          "secFetchSite": "same-site",
+          "csrfTokenMatches": true,
+          "action": "delete",
+          "clientThumbprint": "dpop-thumb-06"
+        },
+        "resource": { "type": "records", "tenantId": "tenant-core", "requiresStepUpMfa": true, "singleUse": true },
+        "replayStore": { "seenJtis": [] }
+      }
+    },
+    {
+      "id": "case-07-tenant-idor",
+      "title": "Prefix-colliding cross-tenant IDOR (tenant-core accessing tenant-core-2)",
+      "expectedVerdict": "TENANT_ISOLATION_BREACH",
+      "scenario": {
+        "evaluationTime": "2026-06-15T12:00:00Z",
+        "policy": {
+          "expectedIssuer": "https://idp.example.test",
+          "expectedAudience": "admin-api",
+          "allowedAlgs": ["EdDSA", "ES256"],
+          "allowedOrigins": ["https://portal.example.test"],
+          "maxSkewSec": 30,
+          "maxLifetimeSec": 3600,
+          "mfaMaxAgeSec": 300,
+          "requiredMfaLevel": "aal2",
+          "stepUpActions": ["rotate"],
+          "requireReplayProtection": true,
+          "requireSenderConstrained": true,
+          "rbacRules": [
+            { "id": "allow-admin-records", "effect": "allow", "role": "admin", "resourceType": "records", "action": "read" }
+          ]
+        },
+        "keyset": [
+          { "kid": "k-2026-a", "alg": "EdDSA", "notBefore": "2026-01-01T00:00:00Z", "expiresAt": "2026-12-31T23:59:59Z" }
+        ],
+        "token": {
+          "kid": "k-2026-a",
+          "alg": "EdDSA",
+          "issuer": "https://idp.example.test",
+          "audience": ["admin-api"],
+          "tenantId": "tenant-core",
+          "roles": ["admin"],
+          "scopes": ["records:read"],
+          "issuedAt": "2026-06-15T11:50:00Z",
+          "notBefore": "2026-06-15T11:50:00Z",
+          "expiresAt": "2026-06-15T12:50:00Z",
+          "generation": 3,
+          "jti": "jti-case-07",
+          "cnfThumbprint": "dpop-thumb-07"
+        },
+        "session": { "id": "sess-07", "mfaLevel": "aal3", "mfaVerifiedAt": "2026-06-15T11:58:00Z" },
+        "user": { "id": "usr-07", "minGeneration": 3 },
+        "request": { "method": "GET", "authTransport": "bearer", "action": "read", "clientThumbprint": "dpop-thumb-07" },
+        "resource": { "type": "records", "tenantId": "tenant-core-2", "allowPlatformAudit": false },
+        "replayStore": { "seenJtis": [] }
+      }
+    },
+    {
+      "id": "case-08-stale-mfa",
+      "title": "Step-up key rotation rejected when MFA verification is 301s old against 300s ceiling",
+      "expectedVerdict": "STEP_UP_MFA_REQUIRED",
+      "scenario": {
+        "evaluationTime": "2026-06-15T12:00:00Z",
+        "policy": {
+          "expectedIssuer": "https://idp.example.test",
+          "expectedAudience": "admin-api",
+          "allowedAlgs": ["EdDSA", "ES256"],
+          "allowedOrigins": ["https://portal.example.test"],
+          "maxSkewSec": 30,
+          "maxLifetimeSec": 3600,
+          "mfaMaxAgeSec": 300,
+          "requiredMfaLevel": "aal2",
+          "stepUpActions": ["rotate"],
+          "requireReplayProtection": true,
+          "requireSenderConstrained": true,
+          "rbacRules": [
+            { "id": "allow-admin-keys", "effect": "allow", "role": "admin", "resourceType": "keys", "action": "rotate" }
+          ]
+        },
+        "keyset": [
+          { "kid": "k-2026-a", "alg": "EdDSA", "notBefore": "2026-01-01T00:00:00Z", "expiresAt": "2026-12-31T23:59:59Z" }
+        ],
+        "token": {
+          "kid": "k-2026-a",
+          "alg": "EdDSA",
+          "issuer": "https://idp.example.test",
+          "audience": ["admin-api"],
+          "tenantId": "tenant-core",
+          "roles": ["admin"],
+          "scopes": ["keys:rotate"],
+          "issuedAt": "2026-06-15T11:50:00Z",
+          "notBefore": "2026-06-15T11:50:00Z",
+          "expiresAt": "2026-06-15T12:50:00Z",
+          "generation": 3,
+          "jti": "jti-case-08",
+          "cnfThumbprint": "dpop-thumb-08"
+        },
+        "session": { "id": "sess-08", "mfaLevel": "aal3", "mfaVerifiedAt": "2026-06-15T11:54:59Z" },
+        "user": { "id": "usr-08", "minGeneration": 3 },
+        "request": { "method": "POST", "authTransport": "bearer", "action": "rotate", "clientThumbprint": "dpop-thumb-08" },
+        "resource": { "type": "keys", "tenantId": "tenant-core", "requiresStepUpMfa": true, "singleUse": true },
+        "replayStore": { "seenJtis": [] }
+      }
+    },
+    {
+      "id": "case-09-multirole-deny",
+      "title": "Explicit contractor deny overrides admin wildcard allow regardless of rule order",
+      "expectedVerdict": "RBAC_DENY_OVERRIDES",
+      "scenario": {
+        "evaluationTime": "2026-06-15T12:00:00Z",
+        "policy": {
+          "expectedIssuer": "https://idp.example.test",
+          "expectedAudience": "admin-api",
+          "allowedAlgs": ["EdDSA", "ES256"],
+          "allowedOrigins": ["https://portal.example.test"],
+          "maxSkewSec": 30,
+          "maxLifetimeSec": 3600,
+          "mfaMaxAgeSec": 300,
+          "requiredMfaLevel": "aal2",
+          "stepUpActions": ["export"],
+          "requireReplayProtection": true,
+          "requireSenderConstrained": true,
+          "rbacRules": [
+            { "id": "allow-admin-all", "effect": "allow", "role": "admin", "resourceType": "*", "action": "*" },
+            { "id": "deny-contractor-export", "effect": "deny", "role": "contractor", "resourceType": "billing", "action": "export" }
+          ]
+        },
+        "keyset": [
+          { "kid": "k-2026-a", "alg": "EdDSA", "notBefore": "2026-01-01T00:00:00Z", "expiresAt": "2026-12-31T23:59:59Z" }
+        ],
+        "token": {
+          "kid": "k-2026-a",
+          "alg": "EdDSA",
+          "issuer": "https://idp.example.test",
+          "audience": ["admin-api"],
+          "tenantId": "tenant-core",
+          "roles": ["admin", "contractor"],
+          "scopes": ["billing:export"],
+          "issuedAt": "2026-06-15T11:50:00Z",
+          "notBefore": "2026-06-15T11:50:00Z",
+          "expiresAt": "2026-06-15T12:50:00Z",
+          "generation": 3,
+          "jti": "jti-case-09",
+          "cnfThumbprint": "dpop-thumb-09"
+        },
+        "session": { "id": "sess-09", "mfaLevel": "aal3", "mfaVerifiedAt": "2026-06-15T11:58:00Z" },
+        "user": { "id": "usr-09", "minGeneration": 3 },
+        "request": { "method": "POST", "authTransport": "bearer", "action": "export", "clientThumbprint": "dpop-thumb-09" },
+        "resource": { "type": "billing", "tenantId": "tenant-core", "requiresStepUpMfa": true, "singleUse": true },
+        "replayStore": { "seenJtis": [] }
+      }
+    },
+    {
+      "id": "case-10-narrow-scope",
+      "title": "Admin RBAC grant narrowed by read-only token scope keys:read blocks keys:rotate",
+      "expectedVerdict": "INSUFFICIENT_SCOPE",
+      "scenario": {
+        "evaluationTime": "2026-06-15T12:00:00Z",
+        "policy": {
+          "expectedIssuer": "https://idp.example.test",
+          "expectedAudience": "admin-api",
+          "allowedAlgs": ["EdDSA", "ES256"],
+          "allowedOrigins": ["https://portal.example.test"],
+          "maxSkewSec": 30,
+          "maxLifetimeSec": 3600,
+          "mfaMaxAgeSec": 300,
+          "requiredMfaLevel": "aal2",
+          "stepUpActions": ["rotate"],
+          "requireReplayProtection": true,
+          "requireSenderConstrained": true,
+          "rbacRules": [
+            { "id": "allow-admin-keys", "effect": "allow", "role": "admin", "resourceType": "keys", "action": "rotate" }
+          ]
+        },
+        "keyset": [
+          { "kid": "k-2026-a", "alg": "EdDSA", "notBefore": "2026-01-01T00:00:00Z", "expiresAt": "2026-12-31T23:59:59Z" }
+        ],
+        "token": {
+          "kid": "k-2026-a",
+          "alg": "EdDSA",
+          "issuer": "https://idp.example.test",
+          "audience": ["admin-api"],
+          "tenantId": "tenant-core",
+          "roles": ["admin"],
+          "scopes": ["keys:read"],
+          "issuedAt": "2026-06-15T11:50:00Z",
+          "notBefore": "2026-06-15T11:50:00Z",
+          "expiresAt": "2026-06-15T12:50:00Z",
+          "generation": 3,
+          "jti": "jti-case-10",
+          "cnfThumbprint": "dpop-thumb-10"
+        },
+        "session": { "id": "sess-10", "mfaLevel": "aal3", "mfaVerifiedAt": "2026-06-15T11:58:00Z" },
+        "user": { "id": "usr-10", "minGeneration": 3 },
+        "request": { "method": "POST", "authTransport": "bearer", "action": "rotate", "clientThumbprint": "dpop-thumb-10" },
+        "resource": { "type": "keys", "tenantId": "tenant-core", "requiresStepUpMfa": true, "singleUse": true },
+        "replayStore": { "seenJtis": [] }
+      }
+    },
+    {
+      "id": "case-11-replayed-jti",
+      "title": "Single-use admin mutation rejected because token jti was already consumed",
+      "expectedVerdict": "RATE_OR_REPLAY_GUARD",
+      "scenario": {
+        "evaluationTime": "2026-06-15T12:00:00Z",
+        "policy": {
+          "expectedIssuer": "https://idp.example.test",
+          "expectedAudience": "admin-api",
+          "allowedAlgs": ["EdDSA", "ES256"],
+          "allowedOrigins": ["https://portal.example.test"],
+          "maxSkewSec": 30,
+          "maxLifetimeSec": 3600,
+          "mfaMaxAgeSec": 300,
+          "requiredMfaLevel": "aal2",
+          "stepUpActions": ["rotate"],
+          "requireReplayProtection": true,
+          "requireSenderConstrained": true,
+          "rbacRules": [
+            { "id": "allow-admin-keys", "effect": "allow", "role": "admin", "resourceType": "keys", "action": "rotate" }
+          ]
+        },
+        "keyset": [
+          { "kid": "k-2026-a", "alg": "EdDSA", "notBefore": "2026-01-01T00:00:00Z", "expiresAt": "2026-12-31T23:59:59Z" }
+        ],
+        "token": {
+          "kid": "k-2026-a",
+          "alg": "EdDSA",
+          "issuer": "https://idp.example.test",
+          "audience": ["admin-api"],
+          "tenantId": "tenant-core",
+          "roles": ["admin"],
+          "scopes": ["keys:rotate"],
+          "issuedAt": "2026-06-15T11:50:00Z",
+          "notBefore": "2026-06-15T11:50:00Z",
+          "expiresAt": "2026-06-15T12:50:00Z",
+          "generation": 3,
+          "jti": "jti-consumed-991",
+          "cnfThumbprint": "dpop-thumb-11"
+        },
+        "session": { "id": "sess-11", "mfaLevel": "aal3", "mfaVerifiedAt": "2026-06-15T11:58:00Z" },
+        "user": { "id": "usr-11", "minGeneration": 3 },
+        "request": { "method": "POST", "authTransport": "bearer", "action": "rotate", "clientThumbprint": "dpop-thumb-11" },
+        "resource": { "type": "keys", "tenantId": "tenant-core", "requiresStepUpMfa": true, "singleUse": true },
+        "replayStore": { "seenJtis": ["jti-consumed-990", "jti-consumed-991"] }
+      }
+    },
+    {
+      "id": "case-12-allow-valid",
+      "title": "Valid sender-constrained cookie POST with canonical default-port Origin and fresh AAL3 MFA",
+      "expectedVerdict": "ALLOW",
+      "scenario": {
+        "evaluationTime": "2026-06-15T12:00:00Z",
+        "policy": {
+          "expectedIssuer": "https://idp.example.test",
+          "expectedAudience": "admin-api",
+          "allowedAlgs": ["EdDSA", "ES256"],
+          "allowedOrigins": ["https://portal.example.test"],
+          "maxSkewSec": 30,
+          "maxLifetimeSec": 3600,
+          "mfaMaxAgeSec": 300,
+          "requiredMfaLevel": "aal2",
+          "stepUpActions": ["rotate"],
+          "requireReplayProtection": true,
+          "requireSenderConstrained": true,
+          "rbacRules": [
+            { "id": "allow-admin-keys", "effect": "allow", "role": "admin", "resourceType": "keys", "action": "rotate" }
+          ]
+        },
+        "keyset": [
+          {
+            "kid": "k-2026-a",
+            "alg": "EdDSA",
+            "notBefore": "2026-01-01T00:00:00Z",
+            "expiresAt": "2026-12-31T23:59:59Z",
+            "revokedAt": "2026-06-15T12:00:01Z"
+          }
+        ],
+        "token": {
+          "kid": "k-2026-a",
+          "alg": "EdDSA",
+          "issuer": "https://idp.example.test",
+          "audience": ["billing-api", "admin-api"],
+          "tenantId": "tenant-core",
+          "roles": ["admin"],
+          "scopes": ["keys:read", "keys:rotate"],
+          "issuedAt": "2026-06-15T11:55:01Z",
+          "notBefore": "2026-06-15T11:55:01Z",
+          "expiresAt": "2026-06-15T12:55:00Z",
+          "generation": 4,
+          "jti": "jti-fresh-1200",
+          "cnfThumbprint": "dpop-thumb-12"
+        },
+        "session": { "id": "sess-12", "mfaLevel": "aal3", "mfaVerifiedAt": "2026-06-15T11:55:00Z" },
+        "user": { "id": "usr-12", "minGeneration": 4, "revokedBefore": "2026-06-15T11:55:00Z" },
+        "request": {
+          "method": "POST",
+          "authTransport": "cookie",
+          "origin": "https://PORTAL.EXAMPLE.TEST:443",
+          "secFetchSite": "same-origin",
+          "csrfTokenMatches": true,
+          "action": "rotate",
+          "clientThumbprint": "dpop-thumb-12"
+        },
+        "resource": { "type": "keys", "tenantId": "tenant-core", "requiresStepUpMfa": true, "singleUse": true },
+        "replayStore": { "seenJtis": ["jti-consumed-991"] }
+      }
+    }
+  ]
+}
