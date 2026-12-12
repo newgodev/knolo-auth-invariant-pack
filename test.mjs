@@ -675,3 +675,265 @@ describe('Canonical cases.json and cryptographic receipt question-binding', asyn
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// 10. Adversarial Fail-Closed Hardening & Receipt Binding Edge Cases (54 tests)
+// ---------------------------------------------------------------------------
+describe('Adversarial fail-closed hardening and receipt binding edge cases', async () => {
+  const packBytes = await readFile(path.join(ROOT, 'proof', 'auth-invariants.v5'));
+  const revBundle = JSON.parse(await readFile(path.join(ROOT, 'proof', '02-revoked-key.json'), 'utf8'));
+
+  // Prototype-key MFA bypass & null-prototype object safety
+  const protoMfaCases = [
+    ['session.mfaLevel = toString rejected', (s) => { s.session.mfaLevel = 'toString'; }, 'STEP_UP_MFA_REQUIRED'],
+    ['session.mfaLevel = constructor rejected', (s) => { s.session.mfaLevel = 'constructor'; }, 'STEP_UP_MFA_REQUIRED'],
+    ['session.mfaLevel = __proto__ rejected', (s) => { s.session.mfaLevel = '__proto__'; }, 'STEP_UP_MFA_REQUIRED'],
+    ['policy.requiredMfaLevel = constructor rejected even with missing session.mfaLevel', (s) => { s.policy.requiredMfaLevel = 'constructor'; delete s.session.mfaLevel; }, 'STEP_UP_MFA_REQUIRED'],
+    ['policy.requiredMfaLevel = valueOf rejected', (s) => { s.policy.requiredMfaLevel = 'valueOf'; }, 'STEP_UP_MFA_REQUIRED'],
+    ['policy.stepUpActions as non-array string fails closed', (s) => { s.resource.requiresStepUpMfa = false; s.policy.stepUpActions = 'rotate'; s.session.mfaLevel = 'aal1'; }, 'STEP_UP_MFA_REQUIRED'],
+    ['resource.requiresStepUpMfa as non-boolean string fails closed', (s) => { s.resource.requiresStepUpMfa = 'true'; }, 'STEP_UP_MFA_REQUIRED'],
+  ];
+  for (const [name, mutate, expected] of protoMfaCases) {
+    test(name, () => {
+      const s = makeValidBaseScenario();
+      mutate(s);
+      assert.equal(evaluateAuthRequest(s).verdict, expected);
+    });
+  }
+
+  test('null-prototype scenario and nested objects are accepted when valid', () => {
+    const base = makeValidBaseScenario();
+    const toNullProto = (obj) => Object.assign(Object.create(null), obj);
+    const s = toNullProto({
+      ...base,
+      policy: toNullProto(base.policy),
+      token: toNullProto(base.token),
+      session: toNullProto(base.session),
+      user: toNullProto(base.user),
+      request: toNullProto(base.request),
+      resource: toNullProto(base.resource),
+      replayStore: toNullProto(base.replayStore),
+      keyset: base.keyset.map(toNullProto),
+    });
+    assert.equal(evaluateAuthRequest(s).verdict, 'ALLOW');
+  });
+
+  // Year 0000..0099 Date.UTC 1900-aliasing and safe-second overflow checks
+  test('year 0026 does not alias to 1926', () => {
+    const res = parseStrictRfc3339Ms('0026-06-15T12:00:00Z');
+    assert.equal(res.ok, true);
+    const d = new Date(res.ms);
+    assert.equal(d.getUTCFullYear(), 26);
+    assert.equal(d.getUTCMonth(), 5);
+    assert.equal(d.getUTCDate(), 15);
+  });
+
+  test('leap year 0000-02-29 does not roll over to 1900-03-01', () => {
+    const res = parseStrictRfc3339Ms('0000-02-29T00:00:00Z');
+    assert.equal(res.ok, true);
+    const d = new Date(res.ms);
+    assert.equal(d.getUTCFullYear(), 0);
+    assert.equal(d.getUTCMonth(), 1);
+    assert.equal(d.getUTCDate(), 29);
+  });
+
+  test('non-leap year 0001-02-29 is rejected fail-closed', () => {
+    assert.equal(parseStrictRfc3339Ms('0001-02-29T00:00:00Z').ok, false);
+  });
+
+  test('year 0099 does not alias to 1999', () => {
+    const res = parseStrictRfc3339Ms('0099-12-31T23:59:59Z');
+    assert.equal(res.ok, true);
+    assert.equal(new Date(res.ms).getUTCFullYear(), 99);
+  });
+
+  test('policy.maxLifetimeSec overflowing ms multiplication fails closed as MALFORMED_CLOCK', () => {
+    const s = makeValidBaseScenario();
+    s.policy.maxLifetimeSec = Number.MAX_SAFE_INTEGER;
+    assert.equal(evaluateAuthRequest(s).verdict, 'MALFORMED_CLOCK');
+  });
+
+  test('policy.mfaMaxAgeSec overflowing ms multiplication fails closed as MALFORMED_CLOCK', () => {
+    const s = makeValidBaseScenario();
+    s.policy.mfaMaxAgeSec = Number.MAX_SAFE_INTEGER;
+    assert.equal(evaluateAuthRequest(s).verdict, 'MALFORMED_CLOCK');
+  });
+
+  // Duplicate kid, malformed keyset, missing user, negative generation, dirty arrays, replayStore
+  const hardeningCases = [
+    [
+      'duplicate kid (active first, revoked second) rejected fail-closed',
+      (s) => {
+        s.keyset.push({
+          kid: 'k-2026-a',
+          alg: 'EdDSA',
+          notBefore: '2026-01-01T00:00:00Z',
+          expiresAt: '2026-12-31T23:59:59Z',
+          revokedAt: '2026-06-15T11:00:00Z',
+        });
+      },
+      'REVOKED_KEY',
+    ],
+    [
+      'duplicate kid (revoked first, active second) rejected identically',
+      (s) => {
+        s.keyset.unshift({
+          kid: 'k-2026-a',
+          alg: 'EdDSA',
+          notBefore: '2026-01-01T00:00:00Z',
+          expiresAt: '2026-12-31T23:59:59Z',
+          revokedAt: '2026-06-15T11:00:00Z',
+        });
+      },
+      'REVOKED_KEY',
+    ],
+    [
+      'duplicate identical active kid rejected as ambiguous keyset',
+      (s) => {
+        s.keyset.push(structuredClone(s.keyset[0]));
+      },
+      'REVOKED_KEY',
+    ],
+    [
+      'duplicate kid with malformed clock on second entry fails with MALFORMED_CLOCK',
+      (s) => {
+        s.keyset.push({
+          kid: 'k-2026-a',
+          alg: 'EdDSA',
+          notBefore: '2026-02-29T00:00:00Z',
+          expiresAt: '2026-12-31T23:59:59Z',
+        });
+      },
+      'MALFORMED_CLOCK',
+    ],
+    [
+      'malformed null entry in keyset fails closed as REVOKED_KEY',
+      (s) => {
+        s.keyset.push(null);
+      },
+      'REVOKED_KEY',
+    ],
+    ['null user record fails closed as REVOKED_SESSION', (s) => { s.user = null; }, 'REVOKED_SESSION'],
+    ['Date instance as user record fails closed as REVOKED_SESSION', (s) => { s.user = new Date(); }, 'REVOKED_SESSION'],
+    ['negative generation rejected as REVOKED_SESSION', (s) => { s.user.minGeneration = -5; s.token.generation = -3; }, 'REVOKED_SESSION'],
+    ['zero generation rejected as REVOKED_SESSION', (s) => { s.user.minGeneration = 0; s.token.generation = 0; }, 'REVOKED_SESSION'],
+    ['non-string element in token.audience rejected as ALG_OR_AUD_MISMATCH', (s) => { s.token.audience.push(123); }, 'ALG_OR_AUD_MISMATCH'],
+    ['whitespace-padded allowedAlgs rejected as ALG_OR_AUD_MISMATCH', (s) => { s.policy.allowedAlgs = [' EdDSA ']; }, 'ALG_OR_AUD_MISMATCH'],
+    ['malformed entry in policy.allowedOrigins fails closed as CSRF_ORIGIN_MISMATCH', (s) => { s.policy.allowedOrigins.push('https://bad.example.test/path'); }, 'CSRF_ORIGIN_MISMATCH'],
+    ['non-string element in token.roles fails closed as INSUFFICIENT_SCOPE', (s) => { s.token.roles.push(123, null); }, 'INSUFFICIENT_SCOPE'],
+    ['non-string element in token.scopes fails closed as INSUFFICIENT_SCOPE', (s) => { s.token.scopes.push({ bad: true }); }, 'INSUFFICIENT_SCOPE'],
+    ['non-boolean policy.allowWildcardScopes fails closed as INSUFFICIENT_SCOPE', (s) => { s.policy.allowWildcardScopes = 'true'; }, 'INSUFFICIENT_SCOPE'],
+    [
+      'malformed RBAC rule with uppercase effect DENY fails closed as RBAC_DENY_OVERRIDES',
+      (s) => {
+        s.policy.rbacRules.push({
+          id: 'deny-typo',
+          effect: 'DENY',
+          role: 'admin',
+          resourceType: 'keys',
+          action: 'rotate',
+        });
+      },
+      'RBAC_DENY_OVERRIDES',
+    ],
+    ['non-array policy.rbacRules fails closed as RBAC_DENY_OVERRIDES', (s) => { s.policy.rbacRules = 'allow-all'; }, 'RBAC_DENY_OVERRIDES'],
+    ['missing replayStore when requireReplayProtection is true fails closed', (s) => { delete s.replayStore; }, 'RATE_OR_REPLAY_GUARD'],
+    ['null replayStore.seenJtis fails closed', (s) => { s.replayStore.seenJtis = null; }, 'RATE_OR_REPLAY_GUARD'],
+    ['non-string element in replayStore.seenJtis fails closed', (s) => { s.replayStore.seenJtis = ['jti-x', 42]; }, 'RATE_OR_REPLAY_GUARD'],
+    ['non-boolean policy.requireReplayProtection fails closed', (s) => { s.policy.requireReplayProtection = 'true'; }, 'RATE_OR_REPLAY_GUARD'],
+    ['non-boolean resource.singleUse fails closed', (s) => { s.resource.singleUse = 1; }, 'RATE_OR_REPLAY_GUARD'],
+    ['non-boolean policy.requireSenderConstrained fails closed', (s) => { s.policy.requireSenderConstrained = 'false'; }, 'RATE_OR_REPLAY_GUARD'],
+    ['whitespace-padded cnfThumbprint fails closed', (s) => { s.token.cnfThumbprint = ' dpop-thumb-base '; s.request.clientThumbprint = ' dpop-thumb-base '; }, 'RATE_OR_REPLAY_GUARD'],
+  ];
+
+  for (const [name, mutate, expected] of hardeningCases) {
+    test(name, () => {
+      const s = makeValidBaseScenario();
+      mutate(s);
+      assert.equal(evaluateAuthRequest(s).verdict, expected);
+    });
+  }
+
+  test('unnamed rbacRules produce identical ALLOW trace regardless of rule order', () => {
+    const a = makeValidBaseScenario();
+    a.policy.rbacRules = [
+      { effect: 'allow', role: 'admin', resourceType: 'keys', action: 'rotate' },
+      { effect: 'allow', role: 'admin', resourceType: '*', action: '*' },
+    ];
+    const b = structuredClone(a);
+    b.policy.rbacRules.reverse();
+    const resA = evaluateAuthRequest(a);
+    const resB = evaluateAuthRequest(b);
+    assert.equal(resA.verdict, 'ALLOW');
+    assert.deepEqual(resA, resB);
+  });
+
+  // Non-canonical origin hosts and whitespace HTTP methods
+  const strictOriginCases = [
+    ['rejects octal IPv4 0177.0.0.1', 'https://0177.0.0.1', false, null],
+    ['rejects hex IPv4 0x7f000001', 'https://0x7f000001', false, null],
+    ['rejects decimal IPv4 2130706433', 'https://2130706433', false, null],
+    ['rejects abbreviated IPv4 127.1', 'https://127.1', false, null],
+    ['rejects leading-hyphen host label', 'https://-bad.example.test', false, null],
+    ['rejects trailing-hyphen host label', 'https://bad-.example.test', false, null],
+    ['accepts canonical dotted-quad IPv4 with port', 'https://127.0.0.1:8443', true, 'https://127.0.0.1:8443'],
+  ];
+  for (const [label, input, expectedOk, expectedOrigin] of strictOriginCases) {
+    test(`strict origin: ${label}`, () => {
+      const res = canonicalizeOrigin(input);
+      assert.equal(res.ok, expectedOk);
+      if (expectedOk) assert.equal(res.origin, expectedOrigin);
+    });
+  }
+
+  test('whitespace-padded HTTP method is rejected fail-closed', () => {
+    assert.equal(effectiveHttpMethod({ method: ' POST ' }), null);
+    assert.equal(effectiveHttpMethod({ method: 'GET', methodOverride: ' DELETE ' }), null);
+  });
+
+  // binding.mjs prototype-key and redacted-field / span attack regressions
+  for (const protoKey of ['toString', 'constructor', '__proto__']) {
+    test(`binding rejects Object.prototype key "${protoKey}" as unknown verdict`, () => {
+      assert.throws(
+        () => verifyReceiptQuestionBinding(revBundle, packBytes, protoKey),
+        /Unknown expected verdict code/
+      );
+    });
+  }
+
+  test('binding rejects redacted receipt with mutated match="any"', () => {
+    const mutated = structuredClone(revBundle);
+    mutated.receipt.match = 'any';
+    assert.throws(
+      () => verifyReceiptQuestionBinding(mutated, packBytes, 'REVOKED_KEY'),
+      /Match-mode binding mismatch/
+    );
+  });
+
+  test('binding rejects redacted receipt with empty truncated span [0, 0]', () => {
+    const mutated = structuredClone(revBundle);
+    mutated.receipt.returned = [{ objectId: mutated.receipt.returned[0].objectId, start: 0, end: 0 }];
+    assert.throws(
+      () => verifyReceiptQuestionBinding(mutated, packBytes, 'REVOKED_KEY'),
+      /does not cover full chunk/
+    );
+  });
+
+  test('binding rejects redacted receipt with partial truncated span [0, 10]', () => {
+    const mutated = structuredClone(revBundle);
+    mutated.receipt.returned = [{ objectId: mutated.receipt.returned[0].objectId, start: 0, end: 10 }];
+    assert.throws(
+      () => verifyReceiptQuestionBinding(mutated, packBytes, 'REVOKED_KEY'),
+      /does not cover full chunk/
+    );
+  });
+
+  test('binding rejects redacted receipt with duplicate returned spans', () => {
+    const mutated = structuredClone(revBundle);
+    mutated.receipt.returned.push({ ...mutated.receipt.returned[0] });
+    assert.throws(
+      () => verifyReceiptQuestionBinding(mutated, packBytes, 'REVOKED_KEY'),
+      /Expected exactly 1 returned evidence span/
+    );
+  });
+});

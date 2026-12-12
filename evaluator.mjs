@@ -102,17 +102,24 @@ export const INVARIANTS = Object.freeze([
 ]);
 
 export const INVARIANT_BY_CODE = Object.freeze(
-  Object.fromEntries(INVARIANTS.map((item) => [item.code, item]))
+  Object.assign(
+    Object.create(null),
+    Object.fromEntries(INVARIANTS.map((item) => [item.code, item]))
+  )
 );
 
 const RFC3339_RE =
   /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?([Zz]|([+-])(\d{2}):(\d{2}))$/;
 const TENANT_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 const ORIGIN_RE = /^(https?):\/\/([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::(\d{1,5}))?$/;
+const HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const METHOD_RE = /^[A-Z]+$/;
+const MAX_SAFE_SECONDS = Math.floor(Number.MAX_SAFE_INTEGER / 1000);
 const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE']);
 const ALLOWED_FETCH_SITES = new Set(['same-origin', 'same-site', 'none']);
-const MFA_RANK = Object.freeze({ aal1: 1, aal2: 2, aal3: 3 });
+const MFA_RANK = Object.freeze(
+  Object.assign(Object.create(null), { aal1: 1, aal2: 2, aal3: 3 })
+);
 
 export function isLeapYear(year) {
   return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
@@ -163,7 +170,18 @@ export function parseStrictRfc3339Ms(value) {
     offsetMs = sign * (offH * 60 + offM) * 60_000;
   }
 
-  const utcMs = Date.UTC(year, month - 1, day, hour, minute, second, ms) - offsetMs;
+  // Avoid Date.UTC(0..99, ...) which JavaScript silently aliases to 1900..1999.
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  date.setUTCHours(hour, minute, second, ms);
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return { ok: false, reason: `calendar rollover rejected: ${year}-${match[2]}-${match[3]}` };
+  }
+  const utcMs = date.getTime() - offsetMs;
   if (!Number.isSafeInteger(utcMs)) {
     return { ok: false, reason: 'timestamp out of safe integer bounds' };
   }
@@ -183,8 +201,12 @@ export function canonicalizeOrigin(raw) {
   const portText = match[3];
 
   if (!host.startsWith('[')) {
-    if (host.startsWith('.') || host.endsWith('.') || host.includes('..')) {
+    if (host.startsWith('.') || host.endsWith('.') || host.includes('..') || host.length > 253) {
       return { ok: false, reason: `malformed origin host: ${host}` };
+    }
+    const labels = host.split('.');
+    if (labels.some((label) => !HOST_LABEL_RE.test(label))) {
+      return { ok: false, reason: `malformed origin host label: ${host}` };
     }
   }
 
@@ -214,6 +236,10 @@ export function canonicalizeOrigin(raw) {
   ) {
     return { ok: false, reason: `origin contains forbidden URL components: ${raw}` };
   }
+  // Reject non-canonical IPv4 shorthand (octal 0177.0.0.1, hex 0x7f000001, decimal 2130706433, 127.1).
+  if (!host.startsWith('[') && parsed.hostname !== host) {
+    return { ok: false, reason: `non-canonical origin host: ${host}` };
+  }
 
   const isDefaultPort =
     (scheme === 'https' && port === 443) || (scheme === 'http' && port === 80);
@@ -224,12 +250,12 @@ export function canonicalizeOrigin(raw) {
 export function effectiveHttpMethod(request) {
   if (!request || typeof request !== 'object') return null;
   if (typeof request.method !== 'string') return null;
-  const base = request.method.trim().toUpperCase();
+  const base = request.method.toUpperCase();
   if (!METHOD_RE.test(base)) return null;
 
   if (request.methodOverride === undefined) return base;
   if (typeof request.methodOverride !== 'string') return null;
-  const override = request.methodOverride.trim().toUpperCase();
+  const override = request.methodOverride.toUpperCase();
   if (!METHOD_RE.test(override)) return null;
 
   // Fail closed: override can escalate a safe verb to state-changing,
@@ -253,7 +279,16 @@ function fail(code, reason, detail = {}) {
 }
 
 function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isCanonicalStringArray(value) {
+  return (
+    Array.isArray(value) &&
+    value.every((item) => typeof item === 'string' && item.length > 0 && item === item.trim())
+  );
 }
 
 function parseOptionalTimestamp(value, label) {
@@ -277,9 +312,11 @@ export function evaluateAuthRequest(scenario) {
   const policy = isPlainObject(scenario.policy) ? scenario.policy : {};
   const token = isPlainObject(scenario.token) ? scenario.token : {};
   const session = isPlainObject(scenario.session) ? scenario.session : null;
-  const user = isPlainObject(scenario.user) ? scenario.user : {};
+  const user = isPlainObject(scenario.user) ? scenario.user : null;
   const request = isPlainObject(scenario.request) ? scenario.request : {};
   const resource = isPlainObject(scenario.resource) ? scenario.resource : {};
+  const keysetValid =
+    Array.isArray(scenario.keyset) && scenario.keyset.every((entry) => isPlainObject(entry));
   const keyset = Array.isArray(scenario.keyset) ? scenario.keyset : [];
 
   // 1. MALFORMED_CLOCK — validate all timestamps, skew ceiling, and interval ordering first
@@ -294,13 +331,13 @@ export function evaluateAuthRequest(scenario) {
   }
 
   const maxLifetimeSec = policy.maxLifetimeSec === undefined ? 86400 : policy.maxLifetimeSec;
-  if (!Number.isSafeInteger(maxLifetimeSec) || maxLifetimeSec <= 0) {
-    return fail('MALFORMED_CLOCK', `policy.maxLifetimeSec must be a positive integer`);
+  if (!Number.isSafeInteger(maxLifetimeSec) || maxLifetimeSec <= 0 || maxLifetimeSec > MAX_SAFE_SECONDS) {
+    return fail('MALFORMED_CLOCK', `policy.maxLifetimeSec must be a positive safe integer`);
   }
 
   const mfaMaxAgeSec = policy.mfaMaxAgeSec === undefined ? 300 : policy.mfaMaxAgeSec;
-  if (!Number.isSafeInteger(mfaMaxAgeSec) || mfaMaxAgeSec < 0) {
-    return fail('MALFORMED_CLOCK', `policy.mfaMaxAgeSec must be a non-negative integer`);
+  if (!Number.isSafeInteger(mfaMaxAgeSec) || mfaMaxAgeSec < 0 || mfaMaxAgeSec > MAX_SAFE_SECONDS) {
+    return fail('MALFORMED_CLOCK', `policy.mfaMaxAgeSec must be a non-negative safe integer`);
   }
 
   const issuedTs = parseStrictRfc3339Ms(token.issuedAt);
@@ -313,43 +350,56 @@ export function evaluateAuthRequest(scenario) {
     return fail('MALFORMED_CLOCK', 'token has inverted validity interval (expiresAt < notBefore or issuedAt)');
   }
 
-  const matchedKey =
+  const matchedKeys =
     typeof token.kid === 'string' && token.kid.length > 0
-      ? keyset.find((entry) => isPlainObject(entry) && entry.kid === token.kid) ?? null
-      : null;
+      ? keyset.filter((entry) => isPlainObject(entry) && entry.kid === token.kid)
+      : [];
 
   let keyNotBeforeMs = null;
   let keyExpiresMs = null;
   let keyRevoked = { ok: true, present: false, ms: null };
-  if (matchedKey) {
-    const knb = parseStrictRfc3339Ms(matchedKey.notBefore);
+  for (const candidateKey of matchedKeys) {
+    const knb = parseStrictRfc3339Ms(candidateKey.notBefore);
     if (!knb.ok) return fail('MALFORMED_CLOCK', `key.notBefore: ${knb.reason}`);
-    const kexp = parseStrictRfc3339Ms(matchedKey.expiresAt);
+    const kexp = parseStrictRfc3339Ms(candidateKey.expiresAt);
     if (!kexp.ok) return fail('MALFORMED_CLOCK', `key.expiresAt: ${kexp.reason}`);
     if (kexp.ms < knb.ms) {
       return fail('MALFORMED_CLOCK', 'key has inverted validity interval (expiresAt < notBefore)');
     }
-    keyNotBeforeMs = knb.ms;
-    keyExpiresMs = kexp.ms;
-    keyRevoked = parseOptionalTimestamp(matchedKey.revokedAt, 'key.revokedAt');
-    if (!keyRevoked.ok) return fail('MALFORMED_CLOCK', keyRevoked.reason);
+    const krev = parseOptionalTimestamp(candidateKey.revokedAt, 'key.revokedAt');
+    if (!krev.ok) return fail('MALFORMED_CLOCK', krev.reason);
+    if (matchedKeys.length === 1) {
+      keyNotBeforeMs = knb.ms;
+      keyExpiresMs = kexp.ms;
+      keyRevoked = krev;
+    }
   }
 
   const sessionRevoked = parseOptionalTimestamp(session?.revokedAt, 'session.revokedAt');
   if (!sessionRevoked.ok) return fail('MALFORMED_CLOCK', sessionRevoked.reason);
 
-  const userRevokedBefore = parseOptionalTimestamp(user.revokedBefore, 'user.revokedBefore');
+  const userRevokedBefore = parseOptionalTimestamp(user?.revokedBefore, 'user.revokedBefore');
   if (!userRevokedBefore.ok) return fail('MALFORMED_CLOCK', userRevokedBefore.reason);
 
   const mfaVerified = parseOptionalTimestamp(session?.mfaVerifiedAt, 'session.mfaVerifiedAt');
   if (!mfaVerified.ok) return fail('MALFORMED_CLOCK', mfaVerified.reason);
 
-  // 2. REVOKED_KEY — unknown kid, revoked key, or outside half-open [notBefore, expiresAt)
-  if (!matchedKey) {
+  // 2. REVOKED_KEY — unknown/duplicate/malformed kid, revoked key, or outside half-open [notBefore, expiresAt)
+  if (!keysetValid) {
+    return fail('REVOKED_KEY', 'trusted keyset is missing or contains a malformed key entry');
+  }
+  if (matchedKeys.length === 0) {
     return fail('REVOKED_KEY', 'signing key kid is unknown or absent from trusted keyset', {
       kid: typeof token.kid === 'string' ? token.kid : null,
     });
   }
+  if (matchedKeys.length > 1) {
+    return fail('REVOKED_KEY', 'signing key kid is ambiguous (duplicate entries in trusted keyset)', {
+      kid: token.kid,
+      duplicateCount: matchedKeys.length,
+    });
+  }
+  const matchedKey = matchedKeys[0];
   if (keyRevoked.present && evalTs.ms >= keyRevoked.ms) {
     return fail('REVOKED_KEY', 'signing key is revoked at evaluationTime', {
       kid: matchedKey.kid,
@@ -373,6 +423,9 @@ export function evaluateAuthRequest(scenario) {
   if (!session) {
     return fail('REVOKED_SESSION', 'session record is missing');
   }
+  if (!user) {
+    return fail('REVOKED_SESSION', 'user record is missing');
+  }
   if (sessionRevoked.present && evalTs.ms >= sessionRevoked.ms) {
     return fail('REVOKED_SESSION', 'session is explicitly revoked at evaluationTime', {
       sessionRevokedAt: session.revokedAt,
@@ -389,9 +442,11 @@ export function evaluateAuthRequest(scenario) {
   if (
     !Number.isSafeInteger(minGeneration) ||
     !Number.isSafeInteger(tokenGeneration) ||
+    minGeneration < 1 ||
+    tokenGeneration < 1 ||
     tokenGeneration < minGeneration
   ) {
-    return fail('REVOKED_SESSION', 'token generation is below user minimum generation', {
+    return fail('REVOKED_SESSION', 'token generation is invalid or below user minimum generation', {
       tokenGeneration,
       minGeneration,
     });
@@ -426,7 +481,13 @@ export function evaluateAuthRequest(scenario) {
   const allowedAlgs = Array.isArray(policy.allowedAlgs) ? policy.allowedAlgs : [];
   if (
     allowedAlgs.length === 0 ||
-    allowedAlgs.some((alg) => typeof alg !== 'string' || alg.trim().length === 0 || alg.toLowerCase() === 'none')
+    allowedAlgs.some(
+      (alg) =>
+        typeof alg !== 'string' ||
+        alg.length === 0 ||
+        alg !== alg.trim() ||
+        alg.toLowerCase() === 'none'
+    )
   ) {
     return fail('ALG_OR_AUD_MISMATCH', 'policy.allowedAlgs is missing or contains forbidden algorithm');
   }
@@ -455,9 +516,11 @@ export function evaluateAuthRequest(scenario) {
     typeof policy.expectedAudience !== 'string' ||
     policy.expectedAudience.length === 0 ||
     !Array.isArray(token.audience) ||
-    !token.audience.some((aud) => typeof aud === 'string' && aud === policy.expectedAudience)
+    token.audience.length === 0 ||
+    !token.audience.every((aud) => typeof aud === 'string' && aud.length > 0) ||
+    !token.audience.includes(policy.expectedAudience)
   ) {
-    return fail('ALG_OR_AUD_MISMATCH', 'token audience does not contain exact policy.expectedAudience', {
+    return fail('ALG_OR_AUD_MISMATCH', 'token audience is malformed or does not contain exact policy.expectedAudience', {
       expectedAudience: typeof policy.expectedAudience === 'string' ? policy.expectedAudience : null,
     });
   }
@@ -472,16 +535,20 @@ export function evaluateAuthRequest(scenario) {
   }
   const isStateChanging = !SAFE_HTTP_METHODS.has(effMethod);
   if (request.authTransport === 'cookie' && isStateChanging) {
-    const rawAllowed = Array.isArray(policy.allowedOrigins) ? policy.allowedOrigins : [];
-    const canonicalAllowed = new Set();
-    for (const candidate of rawAllowed) {
-      const parsedOrigin = canonicalizeOrigin(candidate);
-      if (parsedOrigin.ok) canonicalAllowed.add(parsedOrigin.origin);
-    }
-    if (canonicalAllowed.size === 0) {
-      return fail('CSRF_ORIGIN_MISMATCH', 'policy.allowedOrigins has no valid origins for cookie auth', {
+    if (!Array.isArray(policy.allowedOrigins) || policy.allowedOrigins.length === 0) {
+      return fail('CSRF_ORIGIN_MISMATCH', 'policy.allowedOrigins is missing or empty for cookie auth', {
         effectiveMethod: effMethod,
       });
+    }
+    const canonicalAllowed = new Set();
+    for (const candidate of policy.allowedOrigins) {
+      const parsedOrigin = canonicalizeOrigin(candidate);
+      if (!parsedOrigin.ok) {
+        return fail('CSRF_ORIGIN_MISMATCH', `policy.allowedOrigins contains malformed origin: ${parsedOrigin.reason}`, {
+          effectiveMethod: effMethod,
+        });
+      }
+      canonicalAllowed.add(parsedOrigin.origin);
     }
     const reqOrigin = canonicalizeOrigin(request.origin);
     if (!reqOrigin.ok || !canonicalAllowed.has(reqOrigin.origin)) {
@@ -513,12 +580,12 @@ export function evaluateAuthRequest(scenario) {
   if (typeof resource.tenantId !== 'string' || !TENANT_RE.test(resource.tenantId)) {
     return fail('TENANT_ISOLATION_BREACH', 'resource.tenantId is missing or non-canonical');
   }
-  const roles = Array.isArray(token.roles)
-    ? token.roles.filter((role) => typeof role === 'string' && role.length > 0)
-    : [];
+  const rolesValid = isCanonicalStringArray(token.roles);
+  const roles = rolesValid ? token.roles : [];
   let crossTenantAudit = false;
   if (token.tenantId !== resource.tenantId) {
     const canAuditRead =
+      rolesValid &&
       roles.includes('platform_auditor') &&
       resource.allowPlatformAudit === true &&
       request.action === 'read';
@@ -533,17 +600,32 @@ export function evaluateAuthRequest(scenario) {
   }
 
   // 8. STEP_UP_MFA_REQUIRED — fresh assurance level for sensitive actions/resources
-  const stepUpActions = Array.isArray(policy.stepUpActions) ? policy.stepUpActions : [];
+  if (
+    resource.requiresStepUpMfa !== undefined &&
+    typeof resource.requiresStepUpMfa !== 'boolean'
+  ) {
+    return fail('STEP_UP_MFA_REQUIRED', 'resource.requiresStepUpMfa must be a boolean when provided');
+  }
+  if (policy.stepUpActions !== undefined && !isCanonicalStringArray(policy.stepUpActions)) {
+    return fail('STEP_UP_MFA_REQUIRED', 'policy.stepUpActions must be an array of non-empty strings');
+  }
+  const stepUpActions = policy.stepUpActions ?? [];
   const needsStepUp =
     resource.requiresStepUpMfa === true ||
     (typeof request.action === 'string' && stepUpActions.includes(request.action));
   if (needsStepUp) {
     const requiredLevel = policy.requiredMfaLevel === undefined ? 'aal2' : policy.requiredMfaLevel;
-    const requiredRank = MFA_RANK[requiredLevel];
-    const actualRank = typeof session.mfaLevel === 'string' ? MFA_RANK[session.mfaLevel] ?? 0 : 0;
-    if (!requiredRank || actualRank < requiredRank) {
-      return fail('STEP_UP_MFA_REQUIRED', 'session MFA assurance level is below requiredMfaLevel', {
-        requiredMfaLevel: requiredLevel,
+    const requiredRank =
+      typeof requiredLevel === 'string' && Object.hasOwn(MFA_RANK, requiredLevel)
+        ? MFA_RANK[requiredLevel]
+        : 0;
+    const actualRank =
+      typeof session.mfaLevel === 'string' && Object.hasOwn(MFA_RANK, session.mfaLevel)
+        ? MFA_RANK[session.mfaLevel]
+        : 0;
+    if (requiredRank === 0 || actualRank < requiredRank) {
+      return fail('STEP_UP_MFA_REQUIRED', 'session MFA assurance level is invalid or below requiredMfaLevel', {
+        requiredMfaLevel: typeof requiredLevel === 'string' ? requiredLevel : null,
         actualMfaLevel: typeof session.mfaLevel === 'string' ? session.mfaLevel : null,
       });
     }
@@ -566,24 +648,42 @@ export function evaluateAuthRequest(scenario) {
   const action = typeof request.action === 'string' && request.action.length > 0 ? request.action : null;
   const resourceType =
     typeof resource.type === 'string' && resource.type.length > 0 ? resource.type : null;
-  const rbacRules = Array.isArray(policy.rbacRules) ? policy.rbacRules : [];
+  if (policy.rbacRules !== undefined && !Array.isArray(policy.rbacRules)) {
+    return fail('RBAC_DENY_OVERRIDES', 'policy.rbacRules must be an array');
+  }
+  const rbacRules = policy.rbacRules ?? [];
 
   const matchingDenies = [];
   const matchingAllows = [];
-  if (action && resourceType) {
-    for (let idx = 0; idx < rbacRules.length; idx += 1) {
-      const rule = rbacRules[idx];
-      if (!isPlainObject(rule)) continue;
-      const roleMatch = rule.role === '*' || (typeof rule.role === 'string' && roles.includes(rule.role));
-      const typeMatch = rule.resourceType === '*' || rule.resourceType === resourceType;
-      const actionMatch = rule.action === '*' || rule.action === action;
-      if (!roleMatch || !typeMatch || !actionMatch) continue;
-      const ruleId = typeof rule.id === 'string' && rule.id.length > 0 ? rule.id : `rule-${idx}`;
-      if (rule.effect === 'deny') {
-        matchingDenies.push(ruleId);
-      } else if (rule.effect === 'allow') {
-        matchingAllows.push(ruleId);
-      }
+  for (let idx = 0; idx < rbacRules.length; idx += 1) {
+    const rule = rbacRules[idx];
+    if (
+      !isPlainObject(rule) ||
+      (rule.effect !== 'allow' && rule.effect !== 'deny') ||
+      typeof rule.role !== 'string' ||
+      rule.role.length === 0 ||
+      typeof rule.resourceType !== 'string' ||
+      rule.resourceType.length === 0 ||
+      typeof rule.action !== 'string' ||
+      rule.action.length === 0
+    ) {
+      return fail('RBAC_DENY_OVERRIDES', 'malformed RBAC policy rule rejected fail-closed', {
+        ruleIndex: idx,
+      });
+    }
+    if (!action || !resourceType) continue;
+    const roleMatch = rule.role === '*' || roles.includes(rule.role);
+    const typeMatch = rule.resourceType === '*' || rule.resourceType === resourceType;
+    const actionMatch = rule.action === '*' || rule.action === action;
+    if (!roleMatch || !typeMatch || !actionMatch) continue;
+    const ruleId =
+      typeof rule.id === 'string' && rule.id.length > 0
+        ? rule.id
+        : `${rule.effect}:${rule.role}:${rule.resourceType}:${rule.action}`;
+    if (rule.effect === 'deny') {
+      matchingDenies.push(ruleId);
+    } else {
+      matchingAllows.push(ruleId);
     }
   }
   if (matchingDenies.length > 0) {
@@ -593,15 +693,25 @@ export function evaluateAuthRequest(scenario) {
   }
 
   // 10. INSUFFICIENT_SCOPE — intersection of RBAC allow AND OAuth token scope
+  if (!rolesValid) {
+    return fail('INSUFFICIENT_SCOPE', 'token.roles must be an array of non-empty canonical role strings');
+  }
   if (!action || !resourceType || matchingAllows.length === 0) {
     return fail('INSUFFICIENT_SCOPE', 'no RBAC allow rule grants the requested action on resource type', {
       action,
       resourceType,
     });
   }
-  const scopes = Array.isArray(token.scopes)
-    ? token.scopes.filter((scope) => typeof scope === 'string' && scope.length > 0)
-    : [];
+  if (!isCanonicalStringArray(token.scopes)) {
+    return fail('INSUFFICIENT_SCOPE', 'token.scopes must be an array of non-empty canonical scope strings');
+  }
+  if (
+    policy.allowWildcardScopes !== undefined &&
+    typeof policy.allowWildcardScopes !== 'boolean'
+  ) {
+    return fail('INSUFFICIENT_SCOPE', 'policy.allowWildcardScopes must be a boolean when provided');
+  }
+  const scopes = token.scopes;
   const requiredScope = `${resourceType}:${action}`;
   const allowWildcardScopes = policy.allowWildcardScopes === true;
   const hasScope =
@@ -615,15 +725,34 @@ export function evaluateAuthRequest(scenario) {
   }
 
   // 11. RATE_OR_REPLAY_GUARD — anti-replay jti uniqueness & sender-constrained thumbprint binding
+  if (
+    policy.requireReplayProtection !== undefined &&
+    typeof policy.requireReplayProtection !== 'boolean'
+  ) {
+    return fail('RATE_OR_REPLAY_GUARD', 'policy.requireReplayProtection must be a boolean when provided');
+  }
+  if (resource.singleUse !== undefined && typeof resource.singleUse !== 'boolean') {
+    return fail('RATE_OR_REPLAY_GUARD', 'resource.singleUse must be a boolean when provided');
+  }
+  if (
+    policy.requireSenderConstrained !== undefined &&
+    typeof policy.requireSenderConstrained !== 'boolean'
+  ) {
+    return fail('RATE_OR_REPLAY_GUARD', 'policy.requireSenderConstrained must be a boolean when provided');
+  }
   const needsReplay = policy.requireReplayProtection === true || resource.singleUse === true;
   if (needsReplay) {
     if (typeof token.jti !== 'string' || token.jti.length === 0 || token.jti !== token.jti.trim()) {
       return fail('RATE_OR_REPLAY_GUARD', 'single-use or replay-protected request requires a canonical jti');
     }
-    const seenJtis = Array.isArray(scenario.replayStore?.seenJtis)
-      ? scenario.replayStore.seenJtis
-      : [];
-    if (seenJtis.includes(token.jti)) {
+    if (
+      !isPlainObject(scenario.replayStore) ||
+      !Array.isArray(scenario.replayStore.seenJtis) ||
+      !scenario.replayStore.seenJtis.every((j) => typeof j === 'string')
+    ) {
+      return fail('RATE_OR_REPLAY_GUARD', 'replayStore.seenJtis is missing or malformed');
+    }
+    if (scenario.replayStore.seenJtis.includes(token.jti)) {
       return fail('RATE_OR_REPLAY_GUARD', 'token jti has already been consumed in replayStore', {
         jti: token.jti,
       });
@@ -636,8 +765,10 @@ export function evaluateAuthRequest(scenario) {
     if (
       typeof token.cnfThumbprint !== 'string' ||
       token.cnfThumbprint.length === 0 ||
+      token.cnfThumbprint !== token.cnfThumbprint.trim() ||
       typeof request.clientThumbprint !== 'string' ||
       request.clientThumbprint.length === 0 ||
+      request.clientThumbprint !== request.clientThumbprint.trim() ||
       request.clientThumbprint !== token.cnfThumbprint
     ) {
       return fail('RATE_OR_REPLAY_GUARD', 'sender-constrained cnf thumbprint does not match client proof', {

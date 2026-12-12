@@ -7,8 +7,8 @@
 Instead of relying on vague prose or hosted vector stores, this repository pairs:
 
 1. **12 atomic, secret-free Markdown rulebook notes** (`notes/01-malformed-clock.md` … `notes/12-allow-invariants.md`), packed into a single deterministic V5 Knowledge Image (`proof/auth-invariants.v5`, 25,243 bytes, 12 chunks, zero publish-check findings) using published `@knolo/box@0.1.2`.
-2. **A zero-dependency deterministic security invariant evaluator** (`evaluator.mjs`) enforcing all 12 invariants in strict fail-closed precedence order, with 12 synthetic canonical scenarios (`cases.json`) and **472 deterministic unit & matrix tests** (`test.mjs`).
-3. **A full offline cryptographic replay & question-binding verifier** (`replay.mjs` + `binding.mjs`) using published `@knolo/box@0.1.2`, `@knolo/mcp@0.2.4`, and `@knolo/cli@6.2.11` that proves deterministic byte-for-byte rebuilds, live stdio MCP retrieval across all 12 queries, CLI `receipt verify` + `receipt cite` on all 12 redacted bundles, **132/132 cross-question replay rejections**, redacted query-swap rejection, and **6 cryptographic tamper rejections**.
+2. **A zero-dependency deterministic security invariant evaluator** (`evaluator.mjs`) enforcing all 12 invariants in strict fail-closed precedence order, with 12 synthetic canonical scenarios (`cases.json`) and **526 deterministic unit & matrix tests** (`test.mjs`).
+3. **A full offline cryptographic replay & question-binding verifier** (`replay.mjs` + `binding.mjs`) using published `@knolo/box@0.1.2`, `@knolo/mcp@0.2.4`, and `@knolo/cli@6.2.11` that proves deterministic byte-for-byte rebuilds, live stdio MCP retrieval across all 12 queries, CLI `receipt verify` + `receipt cite` on all 12 redacted bundles, **132/132 cross-question replay rejections**, **4/4 redacted-field & evidence-span tamper rejections**, and **6 cryptographic tamper rejections**.
 
 > **Integrity boundary:** A Knolo receipt is an integrity check of what was retrieved from the pinned Knowledge Image under its declared policy. It does **not** prove claim truth or external runtime enforcement in a production gateway.
 
@@ -105,7 +105,7 @@ Every canonical scenario in [`cases.json`](cases.json) isolates one invariant an
 
 ## Verification & Test Coverage
 
-### `npm test` — 472 Deterministic Unit & Invariant-Matrix Tests (9 Suites)
+### `npm test` — 526 Deterministic Unit & Invariant-Matrix Tests (10 Suites)
 
 - **Strict RFC-3339 calendar & leap-year matrix (108 tests):** Month-end valid dates and rollover `+1` invalid dates across all 12 months of `1900`, `2000`, `2024`, and `2026`, plus UTC offsets, fractional milliseconds, missing offsets, and non-string rejections (`null`, numeric epoch, boolean, leading whitespace).
 - **Half-open temporal, key, session, skew & MFA boundaries (36 tests):** Exact `-1s` / `0s` / `+1s` edges for `key.notBefore`, `key.expiresAt`, `key.revokedAt`, `session.revokedAt`, `user.revokedBefore`, `generation`, `maxSkewSec` `[0, 300]`, `notBefore`, `expiresAt`, `issuedAt`, `maxLifetimeSec`, and `mfaMaxAgeSec`.
@@ -116,13 +116,14 @@ Every canonical scenario in [`cases.json`](cases.json) isolates one invariant an
 - **Exhaustive Role × Scope × Explicit-Deny lattice oracle (96 tests):** All combinations of 4 role sets × 4 scope sets × 3 deny configs × 2 actions verified against an independent set-theoretic oracle.
 - **Order-invariance permutations & anti-replay / DPoP checks (16 tests):** Reversing/shuffling policy rules, roles, scopes, audiences, origins, and keysets preserves identical decisions and traces.
 - **Canonical cases & cryptographic question-binding unit tests (28 tests):** Verifies all 12 canonical scenarios and all 12 committed receipt bundles, plus explicit rejection of cross-question replay, redacted query-text swapping, and 1-byte pack tampering.
+- **Adversarial fail-closed hardening & receipt binding edge cases (54 tests):** Null-prototype MFA & verdict lookups (rejecting `toString`/`constructor`/`__proto__`), years `0000`–`0099` without `Date.UTC` 1900-aliasing or `0000-02-29` rollover, safe-second overflow ceilings, duplicate-`kid` ambiguity rejection, missing `user` / `replayStore` fail-closed handling, dirty array elements & malformed RBAC/policy rules, non-canonical IPv4 shorthand (`0177.0.0.1`/`0x7f000001`/`127.1`) and hyphen-edge host labels, and redacted `match`-mode / truncated-span / duplicate-span receipt tampering.
 
 ### `npm run verify` — End-to-End Offline Replay & Tamper Suite
 
-1. **Deterministic rebuild:** Rebuilds `notes/` via published `@knolo/box@0.1.2` (`build` + `export --license Apache-2.0`) in a temporary directory and asserts `findings: []`, `overrides: []`, and byte-for-byte equality with `proof/auth-invariants.v5` and `proof/pin.json`.
+1. **Deterministic rebuild:** Rebuilds `notes/` via published `@knolo/box@0.1.2` (`build` + `export --license Apache-2.0`) in a temporary directory and asserts `findings: []`, `overrides: []`, and byte-for-byte equality with `proof/auth-invariants.v5`, `proof/pin.json`, `proof/policy.json`, and `proof/output.json`.
 2. **Live stdio MCP mount:** Starts published `@knolo/mcp@0.2.4` over stdio JSON-RPC, runs `initialize`, `tools/list`, `knolo_status`, `knolo_verify`, and all 12 `knolo_search` + `knolo_get` calls (asserting strictly 1 unique hit per query with `match: "all"`).
 3. **CLI receipt verification & citation:** Runs published `@knolo/cli@6.2.11` `receipt verify` and `receipt cite` on all 12 committed redacted bundles and asserts exact equality with `proof/output.json`.
-4. **Question-binding & cross-question replay rejection:** Verifies all 12/12 bound pairs, explicitly rejects all **132/132** mismatched `(receipt_i, question_j)` pairs (`i ≠ j`), and explicitly rejects a redacted receipt whose `receipt.query` text was swapped without matching the replayed V5 `queryResult.plan`.
+4. **Question-binding & redacted-field/span attack rejection:** Verifies all 12/12 bound pairs, explicitly rejects all **132/132** mismatched `(receipt_i, question_j)` pairs (`i ≠ j`), and explicitly rejects **4/4** redacted-receipt attacks (swapped `receipt.query` text, downgraded `receipt.match: "any"`, truncated `[0, 0]` byte span, and duplicate `returned` spans).
 5. **Cryptographic tamper rejection (6/6 fail closed):** 1-byte flip in `proof/auth-invariants.v5` (rejected by both `verify` and `cite`), mismatched `pack.stateRoot`, mismatched `pack.byteSha256`, tampered `receipt.queryResult.plan`, tampered `policy` (`default: "allow"`), and tampered `sha256` pin at `@knolo/mcp` startup.
 
 ---

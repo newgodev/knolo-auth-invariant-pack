@@ -159,6 +159,14 @@ class StdioMcpClient {
       this.stderr += chunk;
     });
 
+    this.child.on('error', (error) => {
+      for (const [, entry] of this.pending) {
+        clearTimeout(entry.timer);
+        entry.reject(new Error(`knolo-mcp spawn error: ${error.message}`));
+      }
+      this.pending.clear();
+    });
+
     this.child.on('exit', (code) => {
       for (const [, entry] of this.pending) {
         clearTimeout(entry.timer);
@@ -425,29 +433,50 @@ async function runBuild() {
 async function assertCliRejects(args, label) {
   const res = await runNode(KNOLO_CLI_BIN, args);
   assert.equal(res.ok, false, `Expected CLI to reject tampered input (${label}), but it exited 0`);
+  const diag = `${res.stderr}\n${res.stdout}`.trim();
+  assert.ok(diag.length > 0, `Expected diagnostic output when CLI rejected (${label})`);
+  assert.equal(
+    /Cannot find module|ERR_MODULE_NOT_FOUND/.test(diag),
+    false,
+    `CLI failed to launch rather than rejecting (${label}): ${diag}`
+  );
 }
 
 async function runVerify() {
   const workDir = await mkdtemp(path.join(os.tmpdir(), 'knolo-auth-verify-'));
   try {
-    // 1. Canonical evaluator check on cases.json
+    // 1. Canonical evaluator check on cases.json (strict 1-to-1 coverage of all 12 invariants)
     const casesDoc = JSON.parse(await readFile(CASES_PATH, 'utf8'));
     const suite = evaluateSuite(casesDoc.cases);
     assert.equal(suite.length, INVARIANTS.length, 'cases.json must cover all 12 invariants');
+    const coveredVerdicts = new Set();
     for (const row of suite) {
       assert.equal(row.matched, true, `Scenario ${row.id} expected ${row.expectedVerdict}, got ${row.actualVerdict}`);
+      coveredVerdicts.add(row.actualVerdict);
+    }
+    for (const inv of INVARIANTS) {
+      assert.ok(coveredVerdicts.has(inv.code), `cases.json missing canonical coverage for ${inv.code}`);
     }
 
-    // 2. Deterministic offline rebuild via @knolo/box and byte-for-byte comparison with committed pack
+    // 2. Deterministic offline rebuild via @knolo/box and byte-for-byte comparison with committed artifacts
     const committedBytes = await readFile(PACK_PATH);
     const committedSha256 = sha256Hex(committedBytes);
     const committedPin = JSON.parse(await readFile(PIN_PATH, 'utf8'));
+    const committedPolicy = await readFile(POLICY_PATH, 'utf8');
     const committedOutput = JSON.parse(await readFile(OUTPUT_PATH, 'utf8'));
     const rebuilt = await buildAndExportPack(workDir);
 
     assert.equal(rebuilt.sha256, committedSha256, 'rebuilt V5 pack sha256 must match committed proof/auth-invariants.v5 byte-for-byte');
     assert.equal(rebuilt.sha256, committedPin.sha256, 'committed pin.json sha256 mismatch');
     assert.equal(rebuilt.stateRoot, committedPin.stateRoot, 'committed pin.json stateRoot mismatch');
+    assert.equal(committedPin.pack, `proof/${PACK_FILENAME}`, 'committed pin.json pack path mismatch');
+    assert.equal(committedPin.license, 'Apache-2.0', 'committed pin.json license mismatch');
+    assert.equal(committedPin.bytes, committedBytes.length, 'committed pin.json byte length mismatch');
+    assert.equal(committedPin.chunks, rebuilt.chunks, 'committed pin.json chunk count mismatch');
+    assert.equal(committedPin.queries, INVARIANTS.length, 'committed pin.json query count mismatch');
+    assert.equal(committedPolicy, rebuilt.policyJson, 'committed proof/policy.json drifted from rebuilt policy');
+    assert.deepEqual(committedOutput.pin, committedPin, 'committed proof/output.json pin drifted from proof/pin.json');
+    assert.equal(committedOutput.receipts.length, INVARIANTS.length, 'committed proof/output.json receipt count mismatch');
     assert.equal(Buffer.compare(rebuilt.bytes, committedBytes), 0, 'rebuilt V5 pack bytes must be byte-for-byte identical');
 
     // 3. Live stdio MCP mount + all 12 unique searches + knolo_get
@@ -500,13 +529,37 @@ async function runVerify() {
     }
     assert.equal(crossRejected, INVARIANTS.length * (INVARIANTS.length - 1));
 
-    // 5b. Redacted query-field substitution attack (mutating receipt.query while leaving queryResult.plan)
+    // 5b. Redacted-field & evidence-span substitution attacks (where caller/recordDigest are redacted)
     const swappedQueryBundle = structuredClone(bundlesByCode.get('REVOKED_KEY'));
     swappedQueryBundle.receipt.query = INVARIANTS.find((i) => i.code === 'CSRF_ORIGIN_MISMATCH').query;
     assert.throws(
       () => verifyReceiptQuestionBinding(swappedQueryBundle, committedBytes, 'CSRF_ORIGIN_MISMATCH'),
       /Replayed V5 query plan terms/,
       'Overwriting redacted receipt.query without matching replayed V5 plan must be rejected'
+    );
+
+    const downgradedMatchBundle = structuredClone(bundlesByCode.get('REVOKED_KEY'));
+    downgradedMatchBundle.receipt.match = 'any';
+    assert.throws(
+      () => verifyReceiptQuestionBinding(downgradedMatchBundle, committedBytes, 'REVOKED_KEY'),
+      /Match-mode binding mismatch/,
+      'Mutating redacted receipt.match from all to any must be rejected'
+    );
+
+    const truncatedSpanBundle = structuredClone(bundlesByCode.get('REVOKED_KEY'));
+    truncatedSpanBundle.receipt.returned = [{ objectId: truncatedSpanBundle.receipt.returned[0].objectId, start: 0, end: 0 }];
+    assert.throws(
+      () => verifyReceiptQuestionBinding(truncatedSpanBundle, committedBytes, 'REVOKED_KEY'),
+      /does not cover full chunk/,
+      'Truncating redacted receipt.returned span to [0, 0] must be rejected'
+    );
+
+    const duplicateSpanBundle = structuredClone(bundlesByCode.get('REVOKED_KEY'));
+    duplicateSpanBundle.receipt.returned.push({ ...duplicateSpanBundle.receipt.returned[0] });
+    assert.throws(
+      () => verifyReceiptQuestionBinding(duplicateSpanBundle, committedBytes, 'REVOKED_KEY'),
+      /Expected exactly 1 returned evidence span/,
+      'Duplicating redacted receipt.returned spans must be rejected'
     );
 
     // 6. Six cryptographic tamper-rejection checks (all in tempDir, zero mutations to proof/)
@@ -587,7 +640,7 @@ async function runVerify() {
     console.log(`  scenarios:        ${suite.length}/12 canonical auth scenarios matched`);
     console.log(`  mcp queries:      12/12 live stdio searches + knolo_get verified via @knolo/mcp@0.2.4`);
     console.log(`  cli verify+cite:  12/12 bundles verified & cited via @knolo/cli@6.2.11`);
-    console.log(`  question-binding: 12/12 bound, ${crossRejected}/132 cross-question replays rejected, 1/1 query-swap rejected`);
+    console.log(`  question-binding: 12/12 bound, ${crossRejected}/132 cross-question replays rejected, 4/4 redacted-field/span attacks rejected`);
     console.log(`  tamper-rejection: 6/6 attacks rejected fail-closed (1-byte pack flip, stateRoot, byteSha256, queryResult, policy, MCP pin)`);
   } finally {
     await rm(workDir, { recursive: true, force: true });
